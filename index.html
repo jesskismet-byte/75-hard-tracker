@@ -142,10 +142,11 @@
   }
   .photo-preview {
     margin-top: 10px; border-radius: 10px; overflow: hidden;
-    border: 1px solid var(--border); background: var(--bg); max-height: 260px;
+    border: 1px solid var(--border); background: var(--bg);
+    max-width: 240px; aspect-ratio: 3 / 4;
     display: flex; align-items: center; justify-content: center;
   }
-  .photo-preview img { width: 100%; max-height: 260px; object-fit: cover; display: block; }
+  .photo-preview img { width: 100%; height: 100%; object-fit: cover; object-position: center top; display: block; }
   .status-banner {
     border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; font-size: 13px;
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -166,10 +167,10 @@
   .gallery-item {
     background: var(--bg); border: 1px solid var(--border); border-radius: 10px; overflow: hidden;
   }
-  .gallery-item img { width: 100%; height: 150px; object-fit: cover; display: block; }
+  .gallery-item img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; object-position: center top; display: block; }
   .gallery-item .cap { padding: 6px 8px; font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; }
   .compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
-  .compare-grid img { width: 100%; height: 190px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); }
+  .compare-grid img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; object-position: center top; border-radius: 8px; border: 1px solid var(--border); }
   .history-item {
     display: flex; justify-content: space-between; align-items: center;
     padding: 10px 12px; background: var(--bg); border: 1px solid var(--border);
@@ -368,9 +369,9 @@
         <div class="task-body">
           <div class="task-title-row">
             <h3 class="task-title">7. Daily Progress Photo</h3>
-            <span class="pill-tag">1 photo</span>
+            <span class="pill-tag">Portrait 3:4</span>
           </div>
-          <p class="task-desc">Compressed automatically to save browser storage.</p>
+          <p class="task-desc">Saved in portrait (3:4) and compressed automatically for browser storage.</p>
           <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
             <label class="btn btn-sm btn-primary" style="display:inline-block;">
               Upload Photo
@@ -759,13 +760,28 @@ function handlePhotoUpload(e) {
   reader.onload = ev => {
     const img = new Image();
     img.onload = () => {
+      // Output in portrait 3:4 aspect ratio (480 x 640), centered crop
+      const targetW = 480;
+      const targetH = 640;
+      const targetRatio = targetW / targetH;
+      const srcRatio = img.width / img.height;
+
+      let sx = 0, sy = 0, sw = img.width, sh = img.height;
+      if (srcRatio > targetRatio) {
+        // Image is wider than 3:4 -> crop sides
+        sw = Math.round(img.height * targetRatio);
+        sx = Math.round((img.width - sw) / 2);
+      } else {
+        // Image is taller than 3:4 -> keep top bias for portrait framing
+        sh = Math.round(img.width / targetRatio);
+        sy = Math.round((img.height - sh) * 0.15);
+      }
+
       const canvas = document.createElement('canvas');
-      const maxDim = 640;
-      let w = img.width, h = img.height;
-      if (w > h && w > maxDim) { h = Math.round(h * maxDim / w); w = maxDim; }
-      else if (h > maxDim) { w = Math.round(w * maxDim / h); h = maxDim; }
-      canvas.width = w; canvas.height = h;
-      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+      canvas.width = targetW;
+      canvas.height = targetH;
+      canvas.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, targetW, targetH);
+
       const d = getDay(currentDate);
       d.photo = canvas.toDataURL('image/jpeg', 0.65);
       d.tasks.photo = true;
