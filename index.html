@@ -508,7 +508,7 @@ const TASK_LABELS = {
 };
 
 let state = loadState();
-let currentDate = state.startDate || DEFAULT_START_DATE;
+let currentDate = getNextIncompleteDate();
 let timerInterval = null;
 let timerSeconds = 1800;
 
@@ -526,6 +526,16 @@ function loadState() {
   } catch {
     return { startDate: DEFAULT_START_DATE, challengeStarted: false, days: {} };
   }
+}
+function getNextIncompleteDate(fromDateStr) {
+  let dt = fromDateStr || state.startDate || DEFAULT_START_DATE;
+  for (let i = 0; i < 400; i++) {
+    if (!state.days[dt]?.finalized) {
+      return dt;
+    }
+    dt = addDays(dt, 1);
+  }
+  return dt;
 }
 function hasAnyActivity(d) {
   if (!d) return false;
@@ -943,7 +953,14 @@ function finalizeDay() {
   d.verdict = allDone ? 'PASS' : 'MISS';
   d.finishedAt = new Date().toLocaleTimeString('en-AU', { hour: '2-digit', minute: '2-digit' });
   markStarted();
-  saveState(); render();
+  saveState();
+  // Auto-advance to the next incomplete day if challenge isn't finished yet
+  const s = computeStats();
+  if (!s.completed) {
+    currentDate = getNextIncompleteDate(addDays(currentDate, 1));
+  }
+  render();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 function unfinalizeDay() {
   const d = getDay(currentDate);
@@ -1058,7 +1075,7 @@ function importData(e) {
           parsed.challengeStarted = Object.keys(parsed.days).some(k => hasAnyActivity(parsed.days[k]));
         }
         state = parsed;
-        currentDate = state.startDate;
+        currentDate = getNextIncompleteDate();
         saveState(); render(); alert('Backup imported successfully!');
       } else alert('Invalid backup file.');
     } catch { alert('Could not read JSON file.'); }
