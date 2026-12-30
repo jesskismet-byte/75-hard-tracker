@@ -94,6 +94,7 @@
     border-radius: var(--radius); padding: 14px; margin-bottom: 10px;
   }
   .card.done { border-color: rgba(16, 185, 129, 0.5); background: rgba(16, 185, 129, 0.06); }
+  .card.weighin { border-color: rgba(59, 130, 246, 0.5); background: rgba(59, 130, 246, 0.07); }
   .task-head { display: flex; align-items: flex-start; gap: 12px; }
   .check-box {
     width: 24px; height: 24px; border-radius: 7px; border: 2px solid var(--border);
@@ -109,6 +110,7 @@
     font-size: 10px; padding: 2px 7px; border-radius: 99px;
     background: var(--surface-2); color: var(--muted); white-space: nowrap;
   }
+  .pill-tag.blue { background: rgba(59, 130, 246, 0.2); color: #93c5fd; }
   .task-desc { margin: 3px 0 0; font-size: 12px; color: var(--muted); }
   .pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
   .pill {
@@ -237,6 +239,20 @@
   <div id="tab-today">
     <div id="completeBanner" class="status-banner pass hidden"></div>
     <div id="finalizedBanner" class="status-banner hidden"></div>
+
+    <!-- Weigh-In Card (shown on Day 1, Sundays, and Final Day) -->
+    <div class="card weighin hidden" id="card-weighin">
+      <div class="task-title-row">
+        <h3 class="task-title" id="weighinTitle">Weigh-In</h3>
+        <span class="pill-tag blue" id="weighinTag">Optional</span>
+      </div>
+      <p class="task-desc" id="weighinDesc">First thing in the morning, after the bathroom, before food or water.</p>
+      <div style="display:flex; gap:8px; align-items:center; margin-top:10px;">
+        <input class="input" id="weighinInput" type="number" step="0.1" min="20" max="300" placeholder="Weight in kg (e.g. 72.4)" style="flex:1;" oninput="saveWeighIn()" />
+        <button class="btn btn-sm btn-primary" onclick="saveWeighIn(true)">Save</button>
+      </div>
+      <div id="weighinSavedNote" style="font-size:11.5px; color:#93c5fd; margin-top:6px;" class="hidden"></div>
+    </div>
 
     <!-- 1. Workout -->
     <div class="card" id="card-workout">
@@ -416,6 +432,25 @@
   <!-- HISTORY TAB -->
   <div id="tab-history" class="hidden">
     <div class="card">
+      <h3 style="margin:0 0 10px; font-size:15px;">Weigh-In Progress</h3>
+      <div class="stats-row" style="margin-bottom:10px;">
+        <div class="stat-card">
+          <div class="stat-label">Starting</div>
+          <div class="stat-value" id="wStatStart">—</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Latest</div>
+          <div class="stat-value" id="wStatLatest">—</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Change</div>
+          <div class="stat-value accent" id="wStatDiff">—</div>
+        </div>
+      </div>
+      <div id="weighInList"></div>
+    </div>
+
+    <div class="card">
       <h3 style="margin:0 0 10px; font-size:15px;">Challenge Start Date</h3>
       <div id="startDateLockBanner" class="lock-banner"></div>
       <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
@@ -495,7 +530,7 @@ function loadState() {
 function hasAnyActivity(d) {
   if (!d) return false;
   if (d.finalized) return true;
-  if (d.photo || d.workoutType || d.workoutMins || d.intensity) return true;
+  if (d.photo || d.workoutType || d.workoutMins || d.intensity || d.weight) return true;
   if (d.water && d.water.some(Boolean)) return true;
   if (d.tasks && Object.values(d.tasks).some(Boolean)) return true;
   return false;
@@ -516,13 +551,19 @@ function getDay(dateStr) {
       intensity: '',
       workoutType: '',
       workoutMins: '',
+      weight: '',
       photo: '',
       finalized: false,
       verdict: '',
       finishedAt: ''
     };
-  } else if (state.days[dateStr].tasks && typeof state.days[dateStr].tasks.meditation === 'undefined') {
-    state.days[dateStr].tasks.meditation = false;
+  } else {
+    if (state.days[dateStr].tasks && typeof state.days[dateStr].tasks.meditation === 'undefined') {
+      state.days[dateStr].tasks.meditation = false;
+    }
+    if (typeof state.days[dateStr].weight === 'undefined') {
+      state.days[dateStr].weight = '';
+    }
   }
   return state.days[dateStr];
 }
@@ -537,6 +578,10 @@ function daysBetween(startStr, endStr) {
   const a = new Date(y1, m1 - 1, d1);
   const b = new Date(y2, m2 - 1, d2);
   return Math.round((b - a) / 86400000);
+}
+function isSunday(dateStr) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(y, m - 1, d).getDay() === 0;
 }
 function formatDate(dateStr) {
   const [y, m, d] = dateStr.split('-').map(Number);
@@ -568,6 +613,97 @@ function computeStats() {
   const finishDate = addDays(lastDate, remaining);
   return { startDate, challengeDay, passed, totalLogged, rate, completed, finishDate, finalizedDates };
 }
+function getWeighInLabel(dateStr, s) {
+  const labels = [];
+  if (dateStr === s.startDate) labels.push('Starting Weigh-In');
+  if (dateStr === s.finishDate) labels.push('Final Weigh-In');
+  if (isSunday(dateStr)) labels.push('Sunday Weigh-In');
+  return labels.join(' · ');
+}
+function renderWeighInCard(d, s) {
+  const card = document.getElementById('card-weighin');
+  const titleEl = document.getElementById('weighinTitle');
+  const tagEl = document.getElementById('weighinTag');
+  const descEl = document.getElementById('weighinDesc');
+  const input = document.getElementById('weighinInput');
+  const note = document.getElementById('weighinSavedNote');
+
+  const label = getWeighInLabel(currentDate, s);
+  const shouldShow = !!label || !!d.weight;
+  if (!shouldShow) {
+    card.classList.add('hidden');
+    return;
+  }
+  card.classList.remove('hidden');
+  titleEl.textContent = label || 'Weigh-In';
+  tagEl.textContent = currentDate === s.finishDate ? 'Day 75 Final' : (currentDate === s.startDate ? 'Day 1 Start' : 'Weekly');
+  descEl.textContent = currentDate === s.finishDate
+    ? `Final weigh-in for your target finish day (${formatShortDate(s.finishDate)} — updates automatically with any -10 day penalties).`
+    : 'Morning weigh-in after the bathroom, before food or water. Does not affect your -10 day penalty.';
+  input.value = d.weight || '';
+  if (d.weight) {
+    note.classList.remove('hidden');
+    note.textContent = `Saved: ${parseFloat(d.weight).toFixed(1)} kg`;
+  } else {
+    note.classList.add('hidden');
+  }
+}
+function saveWeighIn(showAlert) {
+  const d = getDay(currentDate);
+  const val = document.getElementById('weighinInput').value;
+  d.weight = val;
+  if (val) markStarted();
+  saveState();
+  const note = document.getElementById('weighinSavedNote');
+  if (val) {
+    note.classList.remove('hidden');
+    note.textContent = `Saved: ${parseFloat(val).toFixed(1)} kg`;
+  } else {
+    note.classList.add('hidden');
+  }
+  const s = computeStats();
+  renderWeighInHistory(s);
+  renderStartDateControls(s);
+  if (showAlert && val) {
+    note.textContent = `Saved ✓ ${parseFloat(val).toFixed(1)} kg`;
+  }
+}
+function renderWeighInHistory(s) {
+  const list = document.getElementById('weighInList');
+  const entries = Object.keys(state.days)
+    .filter(k => state.days[k].weight !== '' && state.days[k].weight !== undefined)
+    .sort()
+    .map(k => ({ date: k, weight: parseFloat(state.days[k].weight) }))
+    .filter(e => !isNaN(e.weight));
+
+  const startEl = document.getElementById('wStatStart');
+  const latestEl = document.getElementById('wStatLatest');
+  const diffEl = document.getElementById('wStatDiff');
+
+  if (!entries.length) {
+    startEl.textContent = '—';
+    latestEl.textContent = '—';
+    diffEl.textContent = '—';
+    list.innerHTML = `<p style="font-size:12px; color:var(--muted); margin:0;">No weigh-ins logged yet. Your Starting Weigh-In card appears on Day 1 (${formatShortDate(s.startDate)}), every Sunday morning, and on your Final Day (${formatShortDate(s.finishDate)}).</p>`;
+    return;
+  }
+
+  const first = entries[0];
+  const last = entries[entries.length - 1];
+  const diff = last.weight - first.weight;
+  startEl.textContent = `${first.weight.toFixed(1)} kg`;
+  latestEl.textContent = `${last.weight.toFixed(1)} kg`;
+  diffEl.textContent = entries.length > 1 ? `${diff > 0 ? '+' : ''}${diff.toFixed(1)} kg` : '—';
+  diffEl.className = `stat-value ${diff <= 0 ? 'accent' : 'danger'}`;
+
+  list.innerHTML = entries.slice().reverse().map(e => {
+    const tag = getWeighInLabel(e.date, s) || 'Weigh-In';
+    return `<div class="history-item" onclick="currentDate='${e.date}'; switchTab('today'); render();" style="cursor:pointer;">
+      <div><strong>${formatDate(e.date)}</strong><br><span style="font-size:11px; color:var(--muted);">${tag}</span></div>
+      <span class="badge pass">${e.weight.toFixed(1)} kg</span>
+    </div>`;
+  }).join('');
+}
 function renderStartDateControls(s) {
   const locked = isChallengeLocked();
   const input = document.getElementById('startDateInput');
@@ -597,7 +733,7 @@ function renderStartDateControls(s) {
     cancelBtn.classList.add('hidden');
     newRoundBtn.classList.add('hidden');
     banner.className = 'lock-banner';
-    banner.innerHTML = 'Editable before Day 1 begins. Once you check off a task, log a workout, upload a photo, or finalize a day, your start date locks in.';
+    banner.innerHTML = 'Editable before Day 1 begins. Once you check off a task, log a workout, upload a photo, enter a weigh-in, or finalize a day, your start date locks in.';
   }
 }
 function saveStartDate() {
@@ -613,7 +749,7 @@ function saveStartDate() {
   render();
 }
 function cancelAndRestart() {
-  if (!confirm('Cancel your current challenge and wipe all checkmarks, workouts, history, and photos so you can choose a new start date?\n\nTip: Tap Cancel here and Export Data (JSON) first if you want a backup.')) return;
+  if (!confirm('Cancel your current challenge and wipe all checkmarks, workouts, history, weigh-ins, and photos so you can choose a new start date?\n\nTip: Tap Cancel here and Export Data (JSON) first if you want a backup.')) return;
   const keepDate = document.getElementById('startDateInput').value || state.startDate || DEFAULT_START_DATE;
   state = { startDate: keepDate, challengeStarted: false, days: {} };
   currentDate = keepDate;
@@ -655,7 +791,7 @@ function render() {
   const completeBanner = document.getElementById('completeBanner');
   if (s.completed) {
     completeBanner.classList.remove('hidden');
-    completeBanner.textContent = '🎉 75% Hard Complete! Go to History & Audit to start a new round.';
+    completeBanner.textContent = '🎉 75% Hard Complete! Log your Final Weigh-In above, then head to History & Audit.';
   } else {
     completeBanner.classList.add('hidden');
   }
@@ -675,6 +811,8 @@ function render() {
     endBtn.classList.remove('hidden');
     undoBtn.classList.add('hidden');
   }
+
+  renderWeighInCard(d, s);
 
   TASKS.forEach(t => {
     const chk = document.getElementById(`chk-${t}`);
@@ -711,6 +849,7 @@ function render() {
 
   const photoDates = Object.keys(state.days).filter(k => state.days[k].photo).sort();
   document.getElementById('photoCount').textContent = photoDates.length;
+  renderWeighInHistory(s);
   renderStartDateControls(s);
   renderPhotos(photoDates);
   renderHistory(s);
@@ -760,7 +899,6 @@ function handlePhotoUpload(e) {
   reader.onload = ev => {
     const img = new Image();
     img.onload = () => {
-      // Output in portrait 3:4 aspect ratio (480 x 640), centered crop
       const targetW = 480;
       const targetH = 640;
       const targetRatio = targetW / targetH;
@@ -768,11 +906,9 @@ function handlePhotoUpload(e) {
 
       let sx = 0, sy = 0, sw = img.width, sh = img.height;
       if (srcRatio > targetRatio) {
-        // Image is wider than 3:4 -> crop sides
         sw = Math.round(img.height * targetRatio);
         sx = Math.round((img.width - sw) / 2);
       } else {
-        // Image is taller than 3:4 -> keep top bias for portrait framing
         sh = Math.round(img.width / targetRatio);
         sy = Math.round((img.height - sh) * 0.15);
       }
@@ -884,8 +1020,9 @@ function renderHistory(s) {
     const doneCount = TASKS.filter(t => d.tasks[t]).length;
     const badgeClass = d.finalized ? (d.verdict === 'PASS' ? 'pass' : 'miss') : 'open';
     const badgeText = d.finalized ? d.verdict : `${doneCount}/${TASKS.length}`;
+    const wNote = d.weight ? ` · ${parseFloat(d.weight).toFixed(1)} kg` : '';
     return `<div class="history-item" onclick="currentDate='${k}'; switchTab('today'); render();" style="cursor:pointer;">
-      <div><strong>${formatDate(k)}</strong><br><span style="font-size:11px; color:var(--muted);">${d.workoutType || 'Workout'}${d.workoutMins ? ' · '+d.workoutMins+'m' : ''}</span></div>
+      <div><strong>${formatDate(k)}</strong><br><span style="font-size:11px; color:var(--muted);">${d.workoutType || 'Workout'}${d.workoutMins ? ' · '+d.workoutMins+'m' : ''}${wNote}</span></div>
       <span class="badge ${badgeClass}">${badgeText}</span>
     </div>`;
   }).join('') : '<p style="font-size:12px; color:var(--muted); margin:0;">No days logged yet.</p>';
@@ -930,7 +1067,7 @@ function importData(e) {
   e.target.value = '';
 }
 function clearAllData() {
-  if (!confirm('This will delete all checkmarks, workouts, history, and progress photos, and unlock the start date. Continue?')) return;
+  if (!confirm('This will delete all checkmarks, workouts, history, weigh-ins, and progress photos, and unlock the start date. Continue?')) return;
   state = { startDate: DEFAULT_START_DATE, challengeStarted: false, days: {} };
   currentDate = DEFAULT_START_DATE;
   saveState(); render();
