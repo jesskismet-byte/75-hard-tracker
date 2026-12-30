@@ -17,6 +17,7 @@
     --danger: #ef4444;
     --danger-dim: rgba(239, 68, 68, 0.16);
     --warn: #f59e0b;
+    --warn-dim: rgba(245, 158, 11, 0.14);
     --blue: #3b82f6;
     --radius: 14px;
   }
@@ -151,6 +152,12 @@
   }
   .status-banner.pass { background: var(--accent-dim); border: 1px solid var(--accent); color: #a7f3d0; }
   .status-banner.miss { background: var(--danger-dim); border: 1px solid var(--danger); color: #fecaca; }
+  .lock-banner {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 12px; font-size: 12px; color: var(--muted); margin-bottom: 10px;
+  }
+  .lock-banner strong { color: var(--text); }
+  .lock-banner.complete { background: var(--accent-dim); border-color: var(--accent); color: #a7f3d0; }
   .end-day-box {
     background: var(--surface); border: 1px solid var(--border);
     border-radius: var(--radius); padding: 14px; margin-top: 14px; text-align: center;
@@ -227,6 +234,7 @@
 
   <!-- TODAY TAB -->
   <div id="tab-today">
+    <div id="completeBanner" class="status-banner pass hidden"></div>
     <div id="finalizedBanner" class="status-banner hidden"></div>
 
     <!-- 1. Workout -->
@@ -407,6 +415,17 @@
   <!-- HISTORY TAB -->
   <div id="tab-history" class="hidden">
     <div class="card">
+      <h3 style="margin:0 0 10px; font-size:15px;">Challenge Start Date</h3>
+      <div id="startDateLockBanner" class="lock-banner"></div>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <input class="input" id="startDateInput" type="date" style="flex:1; min-width:150px;" />
+        <button class="btn btn-sm btn-primary" id="saveStartDateBtn" onclick="saveStartDate()">Set Start Date</button>
+        <button class="btn btn-sm btn-danger hidden" id="cancelChallengeBtn" onclick="cancelAndRestart()">Cancel Challenge &amp; Restart</button>
+        <button class="btn btn-sm btn-primary hidden" id="newRoundBtn" onclick="startNewRound()">Start New Round</button>
+      </div>
+    </div>
+
+    <div class="card">
       <h3 style="margin:0 0 10px; font-size:15px;">Weekly Audit</h3>
       <div class="stats-row" style="margin-bottom:0;">
         <div class="stat-card">
@@ -430,7 +449,7 @@
     </div>
 
     <div class="card">
-      <h3 style="margin:0 0 10px; font-size:15px;">Backup & Reset</h3>
+      <h3 style="margin:0 0 10px; font-size:15px;">Backup &amp; Reset</h3>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
         <button class="btn btn-sm" onclick="exportData()">Export Data (JSON)</button>
         <label class="btn btn-sm" style="display:inline-block;">
@@ -445,25 +464,44 @@
 
 <script>
 const STORAGE_KEY = 'hard75_tracker_v2';
-const START_DATE = '2026-12-30';
+const DEFAULT_START_DATE = '2026-12-30';
 const TASKS = ['workout', 'water', 'junk', 'alcohol', 'reading', 'meditation', 'photo'];
 const TASK_LABELS = {
   workout: 'Workout', water: 'Water', junk: 'No Junk',
   alcohol: 'No Alcohol', reading: 'Reading', meditation: 'Meditation', photo: 'Photo'
 };
 
-let currentDate = START_DATE;
 let state = loadState();
+let currentDate = state.startDate || DEFAULT_START_DATE;
 let timerInterval = null;
 let timerSeconds = 1800;
 
 function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : { days: {} };
+    if (!raw) return { startDate: DEFAULT_START_DATE, challengeStarted: false, days: {} };
+    const parsed = JSON.parse(raw);
+    if (!parsed.days) parsed.days = {};
+    if (!parsed.startDate) parsed.startDate = DEFAULT_START_DATE;
+    if (typeof parsed.challengeStarted !== 'boolean') {
+      parsed.challengeStarted = Object.keys(parsed.days).some(k => hasAnyActivity(parsed.days[k]));
+    }
+    return parsed;
   } catch {
-    return { days: {} };
+    return { startDate: DEFAULT_START_DATE, challengeStarted: false, days: {} };
   }
+}
+function hasAnyActivity(d) {
+  if (!d) return false;
+  if (d.finalized) return true;
+  if (d.photo || d.workoutType || d.workoutMins || d.intensity) return true;
+  if (d.water && d.water.some(Boolean)) return true;
+  if (d.tasks && Object.values(d.tasks).some(Boolean)) return true;
+  return false;
+}
+function isChallengeLocked() {
+  if (state.challengeStarted) return true;
+  return Object.keys(state.days).some(k => hasAnyActivity(state.days[k]));
 }
 function saveState() {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
@@ -503,7 +541,12 @@ function formatDate(dateStr) {
   const [y, m, d] = dateStr.split('-').map(Number);
   return new Date(y, m - 1, d).toLocaleDateString('en-AU', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
 }
+function formatShortDate(dateStr) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-AU', { month: 'short', day: 'numeric', year: 'numeric' });
+}
 function computeStats() {
+  const startDate = state.startDate || DEFAULT_START_DATE;
   const finalizedDates = Object.keys(state.days).filter(k => state.days[k].finalized).sort();
   let challengeDay = 1;
   let passed = 0;
@@ -518,26 +561,103 @@ function computeStats() {
   });
   const totalLogged = finalizedDates.length;
   const rate = totalLogged ? Math.round((passed / totalLogged) * 100) : 100;
+  const completed = challengeDay > 75;
   const remaining = Math.max(0, 75 - (challengeDay - 1));
-  const lastDate = totalLogged ? finalizedDates[finalizedDates.length - 1] : addDays(START_DATE, -1);
+  const lastDate = totalLogged ? finalizedDates[finalizedDates.length - 1] : addDays(startDate, -1);
   const finishDate = addDays(lastDate, remaining);
-  return { challengeDay, passed, totalLogged, rate, finishDate, finalizedDates };
+  return { startDate, challengeDay, passed, totalLogged, rate, completed, finishDate, finalizedDates };
+}
+function renderStartDateControls(s) {
+  const locked = isChallengeLocked();
+  const input = document.getElementById('startDateInput');
+  const saveBtn = document.getElementById('saveStartDateBtn');
+  const cancelBtn = document.getElementById('cancelChallengeBtn');
+  const newRoundBtn = document.getElementById('newRoundBtn');
+  const banner = document.getElementById('startDateLockBanner');
+
+  input.value = s.startDate;
+  if (s.completed) {
+    input.disabled = false;
+    saveBtn.classList.add('hidden');
+    cancelBtn.classList.add('hidden');
+    newRoundBtn.classList.remove('hidden');
+    banner.className = 'lock-banner complete';
+    banner.innerHTML = '<strong>Challenge Complete!</strong> You finished all 75 days. Pick a new start date below to launch your next round (export a JSON backup first if you want to keep this run).';
+  } else if (locked) {
+    input.disabled = true;
+    saveBtn.classList.add('hidden');
+    cancelBtn.classList.remove('hidden');
+    newRoundBtn.classList.add('hidden');
+    banner.className = 'lock-banner';
+    banner.innerHTML = `🔒 <strong>Locked to ${formatShortDate(s.startDate)}.</strong> Your challenge is in progress. To change the start date, complete all 75 days or cancel the current challenge below.`;
+  } else {
+    input.disabled = false;
+    saveBtn.classList.remove('hidden');
+    cancelBtn.classList.add('hidden');
+    newRoundBtn.classList.add('hidden');
+    banner.className = 'lock-banner';
+    banner.innerHTML = 'Editable before Day 1 begins. Once you check off a task, log a workout, upload a photo, or finalize a day, your start date locks in.';
+  }
+}
+function saveStartDate() {
+  if (isChallengeLocked() && !computeStats().completed) {
+    alert('Your start date is locked while the challenge is in progress. Cancel or complete the challenge to change it.');
+    return;
+  }
+  const val = document.getElementById('startDateInput').value;
+  if (!val) return;
+  state.startDate = val;
+  currentDate = val;
+  saveState();
+  render();
+}
+function cancelAndRestart() {
+  if (!confirm('Cancel your current challenge and wipe all checkmarks, workouts, history, and photos so you can choose a new start date?\n\nTip: Tap Cancel here and Export Data (JSON) first if you want a backup.')) return;
+  const keepDate = document.getElementById('startDateInput').value || state.startDate || DEFAULT_START_DATE;
+  state = { startDate: keepDate, challengeStarted: false, days: {} };
+  currentDate = keepDate;
+  saveState();
+  render();
+  alert('Challenge cancelled and unlocked. You can now pick a new start date in History & Audit.');
+}
+function startNewRound() {
+  const newDate = document.getElementById('startDateInput').value || DEFAULT_START_DATE;
+  if (!confirm(`Start a new 75% Hard round on ${formatShortDate(newDate)}? This clears the completed run from the app (export a JSON backup first if you want to keep it).`)) return;
+  state = { startDate: newDate, challengeStarted: false, days: {} };
+  currentDate = newDate;
+  saveState();
+  render();
+  alert(`New round ready! Start date set to ${formatShortDate(newDate)}.`);
+}
+function markStarted() {
+  if (!state.challengeStarted) {
+    state.challengeStarted = true;
+  }
 }
 function render() {
   const d = getDay(currentDate);
   const s = computeStats();
   const displayDay = Math.min(75, s.challengeDay);
-  const viewDayNum = daysBetween(START_DATE, currentDate) + 1;
-  document.getElementById('statDay').textContent = `Day ${displayDay}`;
+  const viewDayNum = daysBetween(s.startDate, currentDate) + 1;
+
+  document.getElementById('statDay').textContent = s.completed ? 'Done!' : `Day ${displayDay}`;
   document.getElementById('statRate').textContent = `${s.rate}%`;
   document.getElementById('statPassed').textContent = `${s.passed} / 75`;
   const pct = Math.min(100, Math.round((Math.max(0, s.challengeDay - 1) / 75) * 100));
   document.getElementById('progressPct').textContent = `${pct}%`;
   document.getElementById('progressFill').style.width = `${pct}%`;
-  document.getElementById('dateRangeLabel').textContent = `Start: Dec 30, 2026 → Target: ${formatDate(s.finishDate)} · Cutoff: Bedtime`;
+  document.getElementById('dateRangeLabel').textContent = `Start: ${formatShortDate(s.startDate)} → Target: ${formatDate(s.finishDate)} · Cutoff: Bedtime`;
 
   document.getElementById('navDayTitle').textContent = viewDayNum >= 1 ? `Day ${viewDayNum} / 75` : `Pre-Start (${viewDayNum})`;
   document.getElementById('navDateStr').textContent = formatDate(currentDate);
+
+  const completeBanner = document.getElementById('completeBanner');
+  if (s.completed) {
+    completeBanner.classList.remove('hidden');
+    completeBanner.textContent = '🎉 75% Hard Complete! Go to History & Audit to start a new round.';
+  } else {
+    completeBanner.classList.add('hidden');
+  }
 
   const banner = document.getElementById('finalizedBanner');
   const endBtn = document.getElementById('endDayBtn');
@@ -590,6 +710,7 @@ function render() {
 
   const photoDates = Object.keys(state.days).filter(k => state.days[k].photo).sort();
   document.getElementById('photoCount').textContent = photoDates.length;
+  renderStartDateControls(s);
   renderPhotos(photoDates);
   renderHistory(s);
 }
@@ -607,23 +728,28 @@ function toggleTask(t) {
   const d = getDay(currentDate);
   d.tasks[t] = !d.tasks[t];
   if (t === 'water' && d.tasks.water) d.water = [true, true, true, true];
+  if (d.tasks[t]) markStarted();
   saveState(); render();
 }
 function setIntensity(val) {
   const d = getDay(currentDate);
   d.intensity = d.intensity === val ? '' : val;
+  if (d.intensity) markStarted();
   saveState(); render();
 }
 function saveWorkoutMeta() {
   const d = getDay(currentDate);
   d.workoutType = document.getElementById('workoutType').value;
   d.workoutMins = document.getElementById('workoutMins').value;
+  if (d.workoutType || d.workoutMins) markStarted();
   saveState();
+  renderStartDateControls(computeStats());
 }
 function toggleWater(i) {
   const d = getDay(currentDate);
   d.water[i] = !d.water[i];
   d.tasks.water = d.water.every(Boolean);
+  if (d.water[i]) markStarted();
   saveState(); render();
 }
 function handlePhotoUpload(e) {
@@ -643,6 +769,7 @@ function handlePhotoUpload(e) {
       const d = getDay(currentDate);
       d.photo = canvas.toDataURL('image/jpeg', 0.65);
       d.tasks.photo = true;
+      markStarted();
       saveState(); render();
     };
     img.src = ev.target.result;
@@ -663,6 +790,7 @@ function finalizeDay() {
   d.finalized = true;
   d.verdict = allDone ? 'PASS' : 'MISS';
   d.finishedAt = new Date().toLocaleTimeString('en-AU', { hour: '2-digit', minute: '2-digit' });
+  markStarted();
   saveState(); render();
 }
 function unfinalizeDay() {
@@ -772,7 +900,13 @@ function importData(e) {
     try {
       const parsed = JSON.parse(ev.target.result);
       if (parsed && parsed.days) {
-        state = parsed; saveState(); render(); alert('Backup imported successfully!');
+        if (!parsed.startDate) parsed.startDate = DEFAULT_START_DATE;
+        if (typeof parsed.challengeStarted !== 'boolean') {
+          parsed.challengeStarted = Object.keys(parsed.days).some(k => hasAnyActivity(parsed.days[k]));
+        }
+        state = parsed;
+        currentDate = state.startDate;
+        saveState(); render(); alert('Backup imported successfully!');
       } else alert('Invalid backup file.');
     } catch { alert('Could not read JSON file.'); }
   };
@@ -780,8 +914,9 @@ function importData(e) {
   e.target.value = '';
 }
 function clearAllData() {
-  if (!confirm('This will delete all checkmarks, workouts, history, and progress photos. Continue?')) return;
-  state = { days: {} };
+  if (!confirm('This will delete all checkmarks, workouts, history, and progress photos, and unlock the start date. Continue?')) return;
+  state = { startDate: DEFAULT_START_DATE, challengeStarted: false, days: {} };
+  currentDate = DEFAULT_START_DATE;
   saveState(); render();
 }
 
