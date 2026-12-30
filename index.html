@@ -143,12 +143,28 @@
     background: var(--bg); border-radius: 8px; padding: 8px 10px; border: 1px solid var(--border);
   }
   .photo-preview {
+    position: relative;
     margin-top: 10px; border-radius: 10px; overflow: hidden;
     border: 1px solid var(--border); background: var(--bg);
     max-width: 240px; aspect-ratio: 3 / 4;
     display: flex; align-items: center; justify-content: center;
   }
   .photo-preview img { width: 100%; height: 100%; object-fit: cover; object-position: center top; display: block; }
+  .weight-corner {
+    position: absolute;
+    bottom: 8px;
+    right: 8px;
+    background: rgba(15, 23, 42, 0.78);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    color: #f8fafc;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 99px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    pointer-events: none;
+  }
   .status-banner {
     border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; font-size: 13px;
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -167,12 +183,15 @@
   }
   .gallery-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
   .gallery-item {
+    position: relative;
     background: var(--bg); border: 1px solid var(--border); border-radius: 10px; overflow: hidden;
   }
+  .gallery-img-wrap { position: relative; }
   .gallery-item img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; object-position: center top; display: block; }
   .gallery-item .cap { padding: 6px 8px; font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; }
   .compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
-  .compare-grid img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; object-position: center top; border-radius: 8px; border: 1px solid var(--border); }
+  .compare-item { position: relative; }
+  .compare-grid img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; object-position: center top; border-radius: 8px; border: 1px solid var(--border); display: block; }
   .history-item {
     display: flex; justify-content: space-between; align-items: center;
     padding: 10px 12px; background: var(--bg); border: 1px solid var(--border);
@@ -387,7 +406,7 @@
             <h3 class="task-title">7. Daily Progress Photo</h3>
             <span class="pill-tag">Portrait 3:4</span>
           </div>
-          <p class="task-desc">Saved in portrait (3:4) and compressed automatically for browser storage.</p>
+          <p class="task-desc">Saved in portrait (3:4) with your most recent weight stamped in the corner.</p>
           <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
             <label class="btn btn-sm btn-primary" style="display:inline-block;">
               Upload Photo
@@ -397,6 +416,7 @@
           </div>
           <div class="photo-preview hidden" id="photoPreviewWrap">
             <img id="photoPreviewImg" alt="Daily progress photo" />
+            <span class="weight-corner hidden" id="photoPreviewWeight"></span>
           </div>
         </div>
       </div>
@@ -577,6 +597,14 @@ function getDay(dateStr) {
   }
   return state.days[dateStr];
 }
+function getMostRecentWeight(dateStr) {
+  const keys = Object.keys(state.days)
+    .filter(k => k <= dateStr && state.days[k].weight !== '' && state.days[k].weight !== undefined)
+    .sort();
+  if (!keys.length) return '';
+  const val = parseFloat(state.days[keys[keys.length - 1]].weight);
+  return isNaN(val) ? '' : `${val.toFixed(1)} kg`;
+}
 function addDays(dateStr, n) {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(y, m - 1, d + n);
@@ -674,6 +702,16 @@ function saveWeighIn(showAlert) {
   const s = computeStats();
   renderWeighInHistory(s);
   renderStartDateControls(s);
+  const photoDates = Object.keys(state.days).filter(k => state.days[k].photo).sort();
+  renderPhotos(photoDates);
+  const previewW = document.getElementById('photoPreviewWeight');
+  const recentW = getMostRecentWeight(currentDate);
+  if (d.photo && recentW) {
+    previewW.textContent = recentW;
+    previewW.classList.remove('hidden');
+  } else {
+    previewW.classList.add('hidden');
+  }
   if (showAlert && val) {
     note.textContent = `Saved ✓ ${parseFloat(val).toFixed(1)} kg`;
   }
@@ -848,13 +886,22 @@ function render() {
   const wrap = document.getElementById('photoPreviewWrap');
   const img = document.getElementById('photoPreviewImg');
   const del = document.getElementById('deletePhotoBtn');
+  const previewW = document.getElementById('photoPreviewWeight');
+  const recentW = getMostRecentWeight(currentDate);
   if (d.photo) {
     img.src = d.photo;
     wrap.classList.remove('hidden');
     del.classList.remove('hidden');
+    if (recentW) {
+      previewW.textContent = recentW;
+      previewW.classList.remove('hidden');
+    } else {
+      previewW.classList.add('hidden');
+    }
   } else {
     wrap.classList.add('hidden');
     del.classList.add('hidden');
+    previewW.classList.add('hidden');
   }
 
   const photoDates = Object.keys(state.days).filter(k => state.days[k].photo).sort();
@@ -954,7 +1001,6 @@ function finalizeDay() {
   d.finishedAt = new Date().toLocaleTimeString('en-AU', { hour: '2-digit', minute: '2-digit' });
   markStarted();
   saveState();
-  // Auto-advance to the next incomplete day if challenge isn't finished yet
   const s = computeStats();
   if (!s.completed) {
     currentDate = getNextIncompleteDate(addDays(currentDate, 1));
@@ -1001,12 +1047,19 @@ function resetTimer() {
 }
 function renderPhotos(photoDates) {
   const grid = document.getElementById('galleryGrid');
-  grid.innerHTML = photoDates.length ? photoDates.map(dt => `
-    <div class="gallery-item">
-      <img src="${state.days[dt].photo}" alt="${dt}" />
-      <div class="cap"><span>${formatDate(dt)}</span><span>${state.days[dt].verdict || ''}</span></div>
-    </div>
-  `).join('') : '<p style="font-size:12px; color:var(--muted); margin:0;">No progress photos uploaded yet.</p>';
+  grid.innerHTML = photoDates.length ? photoDates.map(dt => {
+    const rw = getMostRecentWeight(dt);
+    const badge = rw ? `<span class="weight-corner">${rw}</span>` : '';
+    return `
+      <div class="gallery-item">
+        <div class="gallery-img-wrap">
+          <img src="${state.days[dt].photo}" alt="${dt}" />
+          ${badge}
+        </div>
+        <div class="cap"><span>${formatDate(dt)}</span><span>${state.days[dt].verdict || ''}</span></div>
+      </div>
+    `;
+  }).join('') : '<p style="font-size:12px; color:var(--muted); margin:0;">No progress photos uploaded yet.</p>';
 
   const selA = document.getElementById('cmpA');
   const selB = document.getElementById('cmpB');
@@ -1027,7 +1080,18 @@ function renderCompare() {
     grid.innerHTML = '<p style="font-size:12px; color:var(--muted); grid-column:1/3; margin:0;">Upload at least 2 photos to compare side by side.</p>';
     return;
   }
-  grid.innerHTML = `<img src="${state.days[a].photo}" alt="${a}" /><img src="${state.days[b].photo}" alt="${b}" />`;
+  const wa = getMostRecentWeight(a);
+  const wb = getMostRecentWeight(b);
+  grid.innerHTML = `
+    <div class="compare-item">
+      <img src="${state.days[a].photo}" alt="${a}" />
+      ${wa ? `<span class="weight-corner">${wa}</span>` : ''}
+    </div>
+    <div class="compare-item">
+      <img src="${state.days[b].photo}" alt="${b}" />
+      ${wb ? `<span class="weight-corner">${wb}</span>` : ''}
+    </div>
+  `;
 }
 function renderHistory(s) {
   const list = document.getElementById('historyList');
