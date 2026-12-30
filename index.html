@@ -22,6 +22,7 @@
     --radius: 14px;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html { scroll-behavior: smooth; }
   body {
     margin: 0;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -95,6 +96,27 @@
   }
   .card.done { border-color: rgba(16, 185, 129, 0.5); background: rgba(16, 185, 129, 0.06); }
   .card.weighin { border-color: rgba(59, 130, 246, 0.5); background: rgba(59, 130, 246, 0.07); }
+  .summary-card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 12px 14px; margin-bottom: 12px;
+  }
+  .summary-head {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 9px; font-size: 11.5px; text-transform: uppercase;
+    letter-spacing: 0.06em; color: var(--muted); font-weight: 700;
+  }
+  .summary-count { color: var(--accent); }
+  .summary-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .s-pill {
+    background: var(--bg); border: 1px solid var(--border); color: var(--muted);
+    border-radius: 99px; padding: 5px 10px; font-size: 12px; font-weight: 600;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+  }
+  .s-pill.done {
+    background: var(--accent-dim); border-color: rgba(16, 185, 129, 0.5);
+    color: #a7f3d0;
+  }
   .task-head { display: flex; align-items: flex-start; gap: 12px; }
   .check-box {
     width: 24px; height: 24px; border-radius: 7px; border: 2px solid var(--border);
@@ -258,6 +280,15 @@
   <div id="tab-today">
     <div id="completeBanner" class="status-banner pass hidden"></div>
     <div id="finalizedBanner" class="status-banner hidden"></div>
+
+    <!-- Daily Task Summary Pills -->
+    <div class="summary-card">
+      <div class="summary-head">
+        <span>Today's Checklist</span>
+        <span class="summary-count" id="summaryCount">0 / 7 complete</span>
+      </div>
+      <div class="summary-pills" id="summaryPills"></div>
+    </div>
 
     <!-- Weigh-In Card (shown on Day 1, Sundays, and Final Day) -->
     <div class="card weighin hidden" id="card-weighin">
@@ -651,6 +682,19 @@ function computeStats() {
   const finishDate = addDays(lastDate, remaining);
   return { startDate, challengeDay, passed, totalLogged, rate, completed, finishDate, finalizedDates };
 }
+function renderSummaryPills(d) {
+  const doneCount = TASKS.filter(t => d.tasks[t]).length;
+  document.getElementById('summaryCount').textContent = `${doneCount} / ${TASKS.length} complete`;
+  document.getElementById('summaryPills').innerHTML = TASKS.map(t => {
+    const done = !!d.tasks[t];
+    const icon = done ? '✓' : '○';
+    return `<button class="s-pill ${done ? 'done' : ''}" onclick="scrollToTask('${t}')">${icon} ${TASK_LABELS[t]}</button>`;
+  }).join('');
+}
+function scrollToTask(t) {
+  const el = document.getElementById(`card-${t}`);
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
 function getWeighInLabel(dateStr, s) {
   const labels = [];
   if (dateStr === s.startDate) labels.push('Starting Weigh-In');
@@ -860,6 +904,7 @@ function render() {
     undoBtn.classList.add('hidden');
   }
 
+  renderSummaryPills(d);
   renderWeighInCard(d, s);
 
   TASKS.forEach(t => {
