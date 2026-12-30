@@ -711,17 +711,12 @@ function renderWeighInCard(d, s) {
   const note = document.getElementById('weighinSavedNote');
 
   const label = getWeighInLabel(currentDate, s);
-  const shouldShow = !!label || !!d.weight;
-  if (!shouldShow) {
-    card.classList.add('hidden');
-    return;
-  }
   card.classList.remove('hidden');
-  titleEl.textContent = label || 'Weigh-In';
-  tagEl.textContent = currentDate === s.finishDate ? 'Day 75 Final' : (currentDate === s.startDate ? 'Day 1 Start' : 'Weekly');
+  titleEl.textContent = label || 'Daily Weigh-In';
+  tagEl.textContent = currentDate === s.finishDate ? 'Day 75 Final' : (currentDate === s.startDate ? 'Day 1 Start' : (isSunday(currentDate) ? 'Weekly Sunday' : 'Optional'));
   descEl.textContent = currentDate === s.finishDate
     ? `Final weigh-in for your target finish day (${formatShortDate(s.finishDate)} — updates automatically with any -10 day penalties).`
-    : 'Morning weigh-in after the bathroom, before food or water. Does not affect your -10 day penalty.';
+    : 'Morning weigh-in after the bathroom, before food or water. Optional — does not affect your -10 day penalty.';
   input.value = d.weight || '';
   if (d.weight) {
     note.classList.remove('hidden');
